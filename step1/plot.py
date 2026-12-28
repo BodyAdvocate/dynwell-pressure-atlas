@@ -157,7 +157,7 @@ def draw(out):
          'Свойства из unfpy 0.2.5. Трение Churchill, штуцер типа Sachdeva, раздельные балансы компонентов, импульс смеси.\nНет противотока и конвективного ускорения. Газ из воды не выделяется. Используется численная диффузия.\nУ забоя отношение плотностей выше 0,16. Это экстраполяция. Проверки не заменяют измерения или сравнение с OLGA.')
     text(.05,.36,'Работы и точные места для сверки',13,INK,True)
     refs=[('Ishii, ANL-77-47 (1977). Дрейф','https://www.osti.gov/servlets/purl/6871478'),('Hibiki (2019). Формулы 11 по 14','https://doi.org/10.1007/s42757-019-0009-y'),('Mishima и Ishii (1984). Критерии перехода','https://doi.org/10.1016/0017-9310(84)90142-x'),('Chen и Hibiki (2026). Формулы 1 и 2','https://doi.org/10.1016/j.ijheatmasstransfer.2026.128667'),('Hasan и Kabir (1988). Формулы 1, 2 и 28','https://doi.org/10.2118/15138-pa'),('Hasan и Kabir. Пример SPE 121351','https://www.academia.edu/92198273/Modeling_two_phase_fluid_and_heat_flows_in_geothermal_wells'),('Lee (2022). Формула 52','https://doi.org/10.31390/gradschool_dissertations.5848'),('Исходный атлас и подробная методика','https://github.com/BodyAdvocate/dynwell-pressure-atlas')]
-    for i,(label,url) in enumerate(refs):text(.05+.47*(i//4),label,10.8,BLUE,url=url)
+    for i,(label,url) in enumerate(refs):text(.05+.47*(i//4),.31-.046*(i%4),label,10.8,BLUE,url=url)
     end('Ссылки открываются по нажатию. Исходные уравнения, поправки, ограничения и команды воспроизведения приведены в step1/README.md.')
     pdf.close();md=['# DynWell. Выбор режима и устойчивость при 20 % воды','',
         'При одинаковом начальном состоянии Ishii\\* даёт рост, а фиксация второго веса даёт затухание на сетках 800 и 1 600. Это чувствительность модели, не промысловый прогноз.','',
