@@ -1,0 +1,54 @@
+name: Well pressure report
+on:
+  push:
+    branches: [main]
+    paths: [atlas.py, .github/workflows/report.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      MPLBACKEND: Agg
+      GIT_TERMINAL_PROMPT: '0'
+      REV: 682265d25c572f36d73296ff2ac0806d4bedc8c2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install solver and pinned PVT dependencies
+        run: |
+          python -m pip install 'numpy>=1.26,<3' 'scipy>=1.11,<2' 'pandas>=2.1,<4' 'numba>=0.59,<1' 'matplotlib>=3.8,<4'
+          python -m pip install "unfpy @ git+https://gitverse.ru/khabibullinra/unfpy.git@${REV}" || python -m pip install "unfpy @ git+https://gitverse.ru/khabibullinra/unfpy@${REV}"
+          python -c "import unfpy; assert unfpy.__version__ == '0.2.5'"
+      - name: Solve, test, render plots and PDF
+        run: |
+          python -u atlas.py all --jobs 4
+          test -s report/atlas.pdf
+          test -s report/README.md
+          python -m pip freeze > report/environment.txt
+          cat report/audit.json
+      - name: Downloadable PDF
+        id: pdf
+        uses: actions/upload-artifact@v7
+        with:
+          path: report/atlas.pdf
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - name: Markdown, PNG, PDF and data
+        id: data
+        uses: actions/upload-artifact@v7
+        with:
+          name: well-report
+          path: report/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Link results
+        run: |
+          echo '[PDF](${{ steps.pdf.outputs.artifact-url }}) | [Report and data](${{ steps.data.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
