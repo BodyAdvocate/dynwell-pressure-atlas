@@ -43,26 +43,36 @@ def draw(out):
     def end(footer):
         text(.045,.045,footer,9.3,SUB);name=f'fig{len(names):02d}.png';fig.savefig(out/name,dpi=140);pdf.savefig(fig);plt.close(fig)
     names=[];fig=None;pdf=PdfPages(out/'step1.pdf',metadata={'Title':'DynWell | Первый переход и устойчивость при 20 % воды'})
+    # Show the two full histories separately, then compare equal spans on a shared linear scale.
+    pa=101325.;windows=(12,36,66);series={k:pulse(k) for k in (14,5)}
+    def window(k,h):
+        z=series[k];v=z[z.hour.between(h,h+6)];return v.hour.to_numpy(),pa*v.delta_p.to_numpy()
+    spans={k:[np.ptp(window(k,h)[1]) for h in windows] for k in series}
+    ratio=spans[14][0]/spans[14][-1];growth=spans[5][-1]/spans[5][0]
     start('Одна рабочая точка, разный отклик давления',
-          'ГФ 100 м³/м³, вода 20 %, НКТ 62 мм, штуцер 10 мм. Приток 22 ст. м³/сут. В двух опытах совпадает весь начальный профиль.',
-          'На 1 600 ячейках колебания растут у Ishii* и затухают при фиксации одного веса в тех же уравнениях.')
-    a=cell(0,'Отклонение забойного давления','Время, ч','ΔPзаб, атм');b=cell(1,'Положительные максимумы после импульса','Время, ч','ΔPзаб, атм. Логарифмическая шкала')
+          'ГФ 100 м³/м³, вода 20 %, НКТ 62 мм, штуцер 10 мм. Приток 22 ст. м³/сут. Сетка 1 600 ячеек, шаг 20 с. Начальные профили совпадают.',
+          f'За последние 6 ч размах у I-fix в {f(ratio,1)} раза меньше, чем с 12 до 18 ч. У Ishii* он в {f(growth,1)} раза больше.')
+    for i,k in enumerate((14,5)):
+        title='I-fix: затухание' if k==14 else 'Ishii*: рост'
+        a=ax(.094+.466*i,.575,.39,.144,title,'','ΔPзаб, Па');a.set_title(title,loc='left',color=COL[k],fontsize=12,pad=10)
+        a.plot(series[k].hour,pa*series[k].delta_p,lw=1.15,color=COL[k]);a.set_xlim(0,72);a.set_xticks(range(0,73,12))
+        a.set_ylim((-225,145) if k==14 else (-1050,1050));a.set_xlabel('Время, ч',labelpad=1)
+    text(.045,.498,'I-fix крупнее. Три отрезка по 6 часов в одном масштабе',13,INK,True)
+    text(.95,.496,'Размах = максимум − минимум',10,SUB,ha='right')
+    for i,h in enumerate(windows):
+        x,y=window(14,h);a=ax(.094+.303*i,.321,.25,.102,'','','ΔPзаб, Па' if i==0 else '')
+        a.set_title(f'С {h} до {h+6} ч: {f(spans[14][i],1)} Па',loc='left',color=TEAL,fontsize=11,pad=6)
+        a.axhline(0,color='#aec1c8',lw=.7);a.plot(x,y,color=TEAL,lw=1.5);a.set_xlim(h,h+6);a.set_xticks(range(h,h+7));a.set_ylim(-62,62);a.set_yticks([-50,0,50])
+    a=ax(.094,.091,.39,.145,'Темп роста ведущей моды','Число ячеек','σ, 1/ч');a.axhline(0,color=INK,lw=1)
+    b=ax(.56,.091,.39,.145,'Положительные пики, логарифмическая шкала','Время, ч','ΔPзаб, Па')
     for k in (5,14):
-        z=pulse(k);h=z.hour.values;v=z.delta_p.values;a.plot(h,v,lw=1,color=COL[k],label=LAB[k]);p=find_peaks(v,distance=144)[0];p=p[(h[p]>2)&(v[p]>0)]
-        b.semilogy(h[p],v[p],'.-',lw=1.5,ms=4,color=COL[k],label=LAB[k])
-    b.set_yticks([.00005,.0001,.0005,.001,.005,.01],['0,00005','0,0001','0,0005','0,001','0,005','0,01'])
-    for aa in (a,b):aa.set_xlim(0,72);aa.legend(loc='upper left',fontsize=9,ncol=2);aa.set_xticks(range(0,73,12))
-    a.set_ylim(-.011,.013);b.set_ylim(2e-5,.019)
-    a=cell(2,'Темп роста ведущей моды','Число ячеек','σ, 1/ч');a.axhline(0,color=INK,lw=1)
-    for k in (5,14):
-        m=c[c.k==k];a.plot(range(5),m.sigma,color=COL[k],lw=2,label=LAB[k]);a.scatter(range(4),m.sigma.iloc[:4],color=COL[k],s=34,zorder=3)
-        a.scatter(4,m.sigma.iloc[-1],facecolor='white',edgecolor=COL[k],lw=2,s=40,zorder=3)
-    a.set_xticks(range(5),['200','400','800','1 600','3 200']);a.legend(loc='lower right',ncol=2,fontsize=9)
-    a=cell(3,'Последние четыре часа, один масштаб','Время, ч','ΔPзаб, атм')
-    for k in (5,14):
-        z=pulse(k);z=z[z.hour>=68];a.plot(z.hour,z.delta_p,lw=1.9,color=COL[k],label=LAB[k])
-    a.set_xticks([68,69,70,71,72]);a.set_xlim(68,72);a.set_ylim(-.011,.013);a.legend(ncol=2,loc='upper left',fontsize=9)
-    end('I-fix сохраняет вес второй интерполяции на исходном уровне в каждой ячейке. Пустые точки: 32 ближайшие к нулю моды, не полный спектр.')
+        m=c[c.k==k];a.plot(range(5),m.sigma,color=COL[k],lw=2,label=LAB[k]);a.scatter(range(4),m.sigma.iloc[:4],color=COL[k],s=28,zorder=3)
+        a.scatter(4,m.sigma.iloc[-1],facecolor='white',edgecolor=COL[k],lw=2,s=32,zorder=3)
+        z=series[k];h=z.hour.values;v=pa*z.delta_p.values;p=find_peaks(v,distance=144)[0];p=p[(h[p]>2)&(v[p]>0)]
+        b.semilogy(h[p],v[p],'.-',lw=1.35,ms=3.5,color=COL[k],label=LAB[k])
+    a.set_xticks(range(5),['200','400','800','1 600','3 200']);a.legend(loc='lower right',ncol=2,fontsize=8.5)
+    b.set_yticks([3,10,30,100,300,1000],['3','10','30','100','300','1 000']);b.set_xlim(0,72);b.set_ylim(2.2,1450);b.set_xticks(range(0,73,12));b.legend(loc='lower left',fontsize=8.5)
+    end('В I-fix вес второго перехода фиксирован. Вверху шкалы разные. Пустые точки: 32 моды около нуля. Остальные точки: полный спектр.')
 
     start('Где возникает чувствительность к весу',
           'В Ishii* при α от 0,50 до 0,70 меняется вес между формулами дрейфа. Эта граница задана в проекте, не по карте авторов.',
