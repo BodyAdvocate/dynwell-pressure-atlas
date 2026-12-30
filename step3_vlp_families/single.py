@@ -34,6 +34,7 @@ HERE=Path(__file__).resolve().parent;D=HERE/'data';FIG=HERE/'figures'
 NF=400;J=1.;HOURS=168
 NOFV={30:35}                             # S-ref -> S-noF: тот же Shi без скоростного перехода Fv
 KIND={'cycle':'установившиеся пульсации','unsettled':'колебания не установились','shift':'ушёл в другую рабочую точку','same':'вернулся в исходную точку','stop':'расчёт остановлен'}
+ZT={'any':'устойчиво при любом PI (проверено от 0,01 до 100)','some':'устойчиво только при PI в окне (подпись: окно в начале участка)','none':'неустойчиво при любом PI'}
 def name(k):return C.NAME[k]
 def short(t):return cond(t).split(', глубина')[0]
 def TD(k):return D/f'single_{k}'
@@ -178,6 +179,35 @@ def head(k):
     return f'{R.base_text()}; в каждом семействе меняется один параметр.\nЗамыкание {name(k)}, линейная IPR, сетка {NF} ячеек, линейный анализ устойчивости стационара, шаг по дебиту 1 м³/сут до 40 и 4 м³/сут до 100'
 
 
+def wintext(lo,hi):
+    """Окно устойчивости по PI в узле: нижняя граница 0,01 значит, что снизу окно не ограничено в проверенном диапазоне."""
+    return f'PI < {num(hi,2)}' if lo<=.0101 else f'PI {num(lo,2)} … {num(hi,2)}'
+
+
+def fig_window(k,Z,mins):
+    """Окно устойчивости по PI вдоль каждой кривой: нижняя граница колебательная, верхняя статическая (PI < 1/|наклон VLP|)."""
+    f,axs=plt.subplots(2,2,figsize=(13.5,9.2))
+    for ax,(fam,ttl) in zip(axs.ravel(),V.FAMILY.items()):
+        xmax=0.
+        for t in A.GROUP[fam]:
+            z=Z[t];col=color(fam,t);w=z[z.zone!='none'];w=w[w.q<=min(100.,(mins[t][0] if mins.get(t) else 100.)+8)]
+            if not len(w):continue
+            hi=np.minimum(w.J_hi.to_numpy(),100.);lo=np.maximum(w.J_lo.to_numpy(),.01);xmax=max(xmax,w.q.iat[-1])
+            ax.fill_between(w.q,lo,hi,color=col,alpha=.10,lw=0);ax.plot(w.q,hi,color=col,lw=1.6,ls=(0,(4,2.2)));ax.plot(w.q,lo,color=col,lw=1.9)
+            ax.annotate(f'{R.level(fam,t):g}',(w.q.iat[0],hi[0]),xytext=(-3,5),textcoords='offset points',fontsize=8.5,color=col,ha='right',fontweight='bold')
+            nn=z[z.zone=='none']
+            if len(nn):ax.axvspan(0,w.q.iat[0]-.5,ymin=0,ymax=.018,color=col,alpha=.9,lw=0)
+        ax.axhline(1.,color='#777',lw=.8,ls=':');ax.set_yscale('log');ax.set_ylim(.01,100);ax.set_xlim(0,xmax*1.03 if xmax else 60)
+        ax.set_yticks([.01,.1,1,10,100]);ax.set_yticklabels(['0,01','0,1','1','10','100'])
+        ax.set_title(ttl,fontsize=11,loc='left',fontweight='bold');ax.set_xlabel('Дебит жидкости, ст. м³/сут');ax.set_ylabel('PI, ст. м³/(сут·атм)');ax.grid(alpha=.22,which='both')
+    h=[Line2D([],[],color='#555',lw=1.9,label='нижняя граница окна: при меньшем PI растут колебания'),Line2D([],[],color='#555',lw=1.6,ls=(0,(4,2.2)),label='верхняя граница окна: при большем PI режим уходит в другую точку (PI = 1/|наклон VLP|)'),
+       Line2D([],[],color='#777',lw=.8,ls=':',label='PI = 1')]
+    f.legend(handles=h,loc='lower center',ncol=3,fontsize=9,frameon=False)
+    f.suptitle(f'Окно устойчивости по PI вдоль кривых VLP, одно замыкание: {name(k)}. Между линиями одного цвета стационар устойчив; число у кривой: значение параметра семейства\n{head(k)}\n'
+               'Кривые показаны до минимума VLP (правее устойчиво при любом PI). Нижняя граница на отметке 0,01 значит, что снизу окно не ограничено в проверенном диапазоне',fontsize=9.3)
+    f.tight_layout(rect=(0,.035,1,.91));f.savefig(FIG/f'single_{k}_window.png',dpi=140);plt.close(f)
+
+
 def labels(ax,ends,dark=False):
     lo,hi=ax.get_ylim();ys=R.spread([e[1] for e in ends],.035*(hi-lo));xmax=max(e[0] for e in ends)
     for (x,y,s,c),yy in zip(ends,ys):ax.annotate(s,(x,y),xytext=(xmax*1.035,yy),fontsize=9.5,color='k' if dark else c,va='center',fontweight='bold',arrowprops=dict(arrowstyle='-',color='#999',lw=.6,shrinkA=0,shrinkB=2))
@@ -187,7 +217,7 @@ def labels(ax,ends,dark=False):
 def fig_family(k,mode,Z,mins,NV):
     f,axs=plt.subplots(2,2,figsize=(13.5,9.6))
     for ax,(fam,ttl) in zip(axs.ravel(),V.FAMILY.items()):
-        ends=[]
+        ends=[];wins=[]
         for t in A.GROUP[fam]:
             z=Z[t];z=z[z.q<=200.5];col=color(fam,t)
             if mode=='zones':
@@ -203,17 +233,24 @@ def fig_family(k,mode,Z,mins,NV):
                     a=np.array(NV[t]);ax.plot(a[:,0],a[:,1],color=col,lw=.9,ls=(0,(1,1.6)),zorder=2)
             if mins.get(t):ax.plot(*mins[t],'^',ms=7,color='k' if mode=='zones' else col,mec='white',mew=.7,zorder=6)
             ends.append((z.q.iat[-1],z.pwf.iat[-1],f'{R.level(fam,t):g}',col))
+            w=z[z.zone=='some']
+            if mode=='zones' and len(w):wins.append((w.q.iat[0],w.pwf.iat[0],wintext(w.J_lo.iat[0],w.J_hi.iat[0])))
         labels(ax,ends,mode=='zones')
+        if mode=='zones' and wins:
+            lo,hi=ax.get_ylim();ys=R.spread([e[1] for e in wins],.045*(hi-lo));ys+=max(0.,lo+.02*(hi-lo)-ys.min())-max(0.,ys.max()-hi+.02*(hi-lo))
+            for (x,y,txt),yy in zip(wins,ys):
+                ax.plot([x],[y],'o',ms=4.2,mfc='white',mec=R.ZC['some'],mew=1.2,zorder=7)
+                ax.annotate(txt,(x,y),xytext=(74,yy),fontsize=7.6,color='#8a4b00',va='center',ha='left',zorder=8,bbox=dict(boxstyle='round,pad=.18',fc='white',ec='none',alpha=.8),arrowprops=dict(arrowstyle='-',color='#c98a3a',lw=.6,shrinkA=0,shrinkB=2))
         ax.set_title(ttl,fontsize=11,loc='left',fontweight='bold');ax.set_xlabel('Дебит жидкости, ст. м³/сут');ax.set_ylabel('Забойное давление, атм');ax.grid(alpha=.22)
     if mode=='zones':
-        h=[Line2D([],[],color=R.ZC['any'],lw=2.3,label=R.ZT['any']),Line2D([],[],color=R.ZC['some'],lw=2.3,label=R.ZT['some']),
-           Line2D([],[],color=R.ZC['none'],lw=1.7,ls=(0,(4,2.2)),label=R.ZT['none']),Line2D([],[],marker='^',color='k',ls='',ms=7,label='минимум VLP')]
+        h=[Line2D([],[],color=R.ZC['any'],lw=2.3,label=ZT['any']),Line2D([],[],color=R.ZC['some'],lw=2.3,label=ZT['some']),
+           Line2D([],[],color=R.ZC['none'],lw=1.7,ls=(0,(4,2.2)),label=ZT['none']),Line2D([],[],marker='^',color='k',ls='',ms=7,label='минимум VLP')]
         ttl=f'VLP по семействам, одно замыкание: {name(k)}. Цвет: зона устойчивости, число у кривой: значение параметра семейства'
     else:
-        h=[Line2D([],[],color='#555',lw=2.3,label='устойчиво при J = 1'),Line2D([],[],color='#555',lw=1.7,ls=(0,(4,2.2)),label='неустойчиво при J = 1'),
-           Line2D([],[],marker='o',mfc='white',mec='#555',ls='',ms=5,label='смена устойчивости при J = 1'),Line2D([],[],marker='^',color='#555',ls='',ms=7,label='минимум VLP')]
+        h=[Line2D([],[],color='#555',lw=2.3,label='устойчиво при PI = 1'),Line2D([],[],color='#555',lw=1.7,ls=(0,(4,2.2)),label='неустойчиво при PI = 1'),
+           Line2D([],[],marker='o',mfc='white',mec='#555',ls='',ms=5,label='смена устойчивости при PI = 1'),Line2D([],[],marker='^',color='#555',ls='',ms=7,label='минимум VLP')]
         if NV:h.append(Line2D([],[],color='#555',lw=.9,ls=(0,(1,1.6)),label=f'то же без скоростного перехода Fv ({name(NOFV[k])}), от 40 м³/сут'))
-        ttl=f'VLP по семействам при J = 1 ст. м³/(сут·атм), одно замыкание: {name(k)}. Цвет и число у кривой: значение параметра семейства'
+        ttl=f'VLP по семействам при PI = 1 ст. м³/(сут·атм), одно замыкание: {name(k)}. Цвет и число у кривой: значение параметра семейства'
     f.legend(handles=h,loc='lower center',ncol=len(h),fontsize=9,frameon=False)
     f.suptitle(f'{ttl}\n{head(k)}',fontsize=9.3);f.tight_layout(rect=(0,.035,1,.925))
     f.savefig(FIG/f'single_{k}_{mode}.png',dpi=140);plt.close(f)
@@ -307,7 +344,7 @@ def fig_profiles(k,keys,Z,stem):
 
 def build(k,nproc=4):
     FIG.mkdir(exist_ok=True);Z={t:V.zones(t,k,NF) for t in V.TAGS};mins=minima(k,nproc);NV=nofv(k,nproc);T=time_summary(k,nproc)
-    fig_family(k,'zones',Z,mins,NV);fig_family(k,'J1',Z,mins,NV)
+    fig_family(k,'zones',Z,mins,NV);fig_family(k,'J1',Z,mins,NV);fig_window(k,Z,mins)
     p=abc(k);kb=[f'base_q{q:g}_{NF}' for q in p.values() if (TD(k)/f'prof_base_q{q:g}_{NF}.npz').exists()];M=T[(T.N==NF)&(T.dt==20)&(T.tol==1)].sort_values('hours').groupby(['case','q'],as_index=False).last();U=M[M.sigma_lin>0].copy()
     qb={t:next((x['q'] for x in V.transitions(Z[t],'stable_J1') if not x['frm'] and x['to']),np.inf) for t in V.TAGS};U['zone2']=[r.q>qb[r.case] for r in U.itertuples()]
     fig_range(k,Z,U);U.to_csv(D/f'single_{k}_unstable.csv',index=False)
@@ -338,7 +375,13 @@ def build(k,nproc=4):
 
 ## Семейства VLP, три зоны устойчивости
 
+J здесь и далее коэффициент продуктивности (PI), ст. м³/(сут·атм): наклон IPR равен −1/J. Через одну точку VLP можно провести IPR с разным PI (меняя пластовое давление), и устойчивость точки от PI зависит. Проверен диапазон PI от 0,01 до 100. Зелёный участок: точка устойчива при любом PI. Оранжевый: только при PI в окне; у начала оранжевого участка подписано окно в этом узле (самое узкое на кривой). Красный пунктир: устойчивого PI нет.
+
 {{{{fig:single_{k}_zones|VLP по семействам, {name(k)}, три зоны устойчивости, сетка {NF} ячеек}}}}
+
+Окно вдоль кривых. Сверху оно ограничено статикой: PI < 1/|наклон VLP|, иначе IPR положе VLP и режим без колебаний уходит в другую рабочую точку. Снизу ограничено колебательной границей: при меньшем PI растут колебания. К минимуму VLP верхняя граница уходит в бесконечность, нижняя исчезает.
+
+{{{{fig:single_{k}_window|Окно устойчивости по PI вдоль кривых VLP, {name(k)}, сетка {NF} ячеек}}}}
 
 ## Семейства VLP, устойчивость при J = 1
 
