@@ -64,7 +64,9 @@ def rhs(x,k,r,f,D,d,lo,w,J,pb,pr,eres):
         if fl>=DELTA or i==n-1:
             jl=fl/L;jf=jl+jg;fc=fl*rho0/(rho0+A.rg*rs*(1-f))
         else:
-            up=plus(fl,DELTA);dn=fl-up;sl=max(1-st[i+1,0],1e-300);av=max(sl*exp(-eres/sl),1e-30);L2=st[i+1,1]
+            up=plus(fl,DELTA);dn=fl-up;sl=max(1-st[i+1,0],1e-300);L2=st[i+1,1]
+            if eres>0:av=max(sl*exp(-eres/sl),1e-30)       # исходный вариант плёнки (шаг 4)
+            else:av=sl*sl/(sl-eres)                        # вариант 'rat' (шаг 5): eres < 0 означает s*s/(s + |eres|)
             jl=up/L+dn/L2*(1-a)/av;jf=up/L+dn/L2+jg
             fc=up*rho0/(rho0+A.rg*rs*(1-f))+dn*rho0/(rho0+A.rg*st[i+1,6]*(1-f))
             if fl<0:
@@ -221,7 +223,8 @@ def check_summary():
 # ---------- 4.2, 4.3: точка C базы и её проверки ----------
 
 def job(tag,q,n=400,dt=20,hours=720,tol=1.,eres=ERES,k=30,J=1.,snap=3600,name=''):
-    key=f'{tag}_q{q:g}_{n}'+(f'_dt{dt}' if dt!=20 else '')+('_tol' if tol!=1 else '')+(f'_e{eres:g}' if eres!=ERES else '')+name
+    # eres < 0: вариант плёнки 'rat' с тем же по модулю параметром, в ключе помечается _rat (при |eres| = ERES) или _rat<значение>
+    key=f'{tag}_q{q:g}_{n}'+(f'_dt{dt}' if dt!=20 else '')+('_tol' if tol!=1 else '')+(('_rat' if eres==-ERES else f'_rat{-eres:g}') if eres<0 else (f'_e{eres:g}' if eres!=ERES else ''))+name
     return (key,k,n,tag,float(q),J,dt,hours,tol,snap,eres)
 
 
@@ -230,6 +233,16 @@ def stopped_jobs(extra=240.,floor=360.):
     U=pd.read_csv(ROOT/'step3_vlp_families'/'data'/'single_30_unstable.csv');U=U[(U.kind=='stop')&(U.N==400)].copy()
     order=['base','choke20','choke14','choke8','gor50','gor75','water20','water40','tubing50.3','tubing76','tubing100.3'];U['o']=[order.index(c) for c in U.case]
     return [job(r.case,r.q,hours=float(np.ceil(max(floor,r.end+extra)/24)*24)) for r in U.sort_values(['o','q']).itertuples() if not (r.case=='base' and r.q==18)]
+
+
+def spec_jobs(spec):
+    """Произвольный список расчётов: 'скважина:q:ячеек:шаг:допуск:плёнка:часы;...' Плёнка exp или rat. Часы 0: как в стадии stopped."""
+    hrs={(j[3],j[4]):j[7] for j in stopped_jobs()};hrs[('base',18.)]=720.;out=[]
+    for item in spec.split(';'):
+        if not item.strip():continue
+        tag,q,n,dt,tol,film,hours=item.strip().split(':');q=float(q);hours=float(hours) or hrs.get((tag,q),360.)
+        out.append(job(tag,q,int(n),int(dt),hours,float(tol),ERES if film=='exp' else -ERES))
+    return out
 
 
 STAGES={'retry':lambda:retry_jobs(),'stopped':stopped_jobs,'pointc':lambda:[job('base',18)],'redo':lambda:[job('base',18,eres=1e-4),job('base',18,800)],
@@ -257,7 +270,7 @@ def fine(src='base_q18_400',more=4.,snap=120):
 
 
 if __name__=='__main__':
-    ap=argparse.ArgumentParser();ap.add_argument('stage');ap.add_argument('--jobs',type=int,default=4);ap.add_argument('--only',default='',help='ключи расчётов через запятую');args=ap.parse_args();OUT.mkdir(exist_ok=True)
+    ap=argparse.ArgumentParser();ap.add_argument('stage');ap.add_argument('--jobs',type=int,default=4);ap.add_argument('--only',default='',help='ключи расчётов через запятую');ap.add_argument('--spec',default='',help='для стадии spec: скважина:q:ячеек:шаг:допуск:плёнка:часы;...');args=ap.parse_args();OUT.mkdir(exist_ok=True)
     if args.stage=='check':
         run(timerun,check_jobs(),args.jobs);print(check_summary().to_string())
     if args.stage=='csum':print(check_summary().to_string())
@@ -265,6 +278,8 @@ if __name__=='__main__':
     if args.stage=='test':     # пробный расчёт для новой машины: точка B базы, должен совпасть с эталоном шага 3 бит в бит
         j=check_jobs()[0];timerun(j);d,m,_,_=load(j[0]);o=np.load(ROOT/'step3_vlp_families'/'data'/'single_30'/'prof_base_q21_400.npz');o=pd.DataFrame(o['values'],columns=o['columns'])
         dif=max(float(np.max(abs(d[c].to_numpy()-o[c].to_numpy()))) for c in ('pwf','pwh','qin','qout'));print('TEST',j[0],'шагов',len(d)-1,'наибольшая разница с эталоном',dif,'СОВПАЛО БИТ В БИТ' if dif==0 else 'НЕ СОВПАЛО')
+    if args.stage=='spec':
+        jb=spec_jobs(args.spec);print('расчётов:',len(jb),[j[0] for j in jb],flush=True);run(timerun,jb,args.jobs)
     if args.stage in STAGES:
         only=[k for k in args.only.split(',') if k];jb=[j for j in STAGES[args.stage]() if not only or j[0] in only]
         print('расчётов:',len(jb),flush=True);run(timerun,jb,args.jobs)
