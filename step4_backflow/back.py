@@ -113,7 +113,7 @@ class Stepper:
     """Неявный шаг: Ньютон с конечно-разностным якобианом, поправка на каждом шаге обязательна."""
     def __init__(self,scale):self.scale=scale;self.lu=None;self.msg=''
     def solve(self,z,base,h,pars):
-        err=np.inf
+        err=np.inf;self.msg=''   # сообщение относится только к этому вызову
         for it in range(40):
             if min(z[1::4].min(),z[2::4].min())<=0 or not np.isfinite(z).all():return False,z,None,None,it,err
             try:
@@ -123,6 +123,8 @@ class Stepper:
                 if self.lu is None or norm>.35*err or it in (8,16,25):
                     L,B=jac(z,pars);Am=(L-h*B).tocsc()
                     if not np.isfinite(Am.data).all():self.msg='якобиан не число';self.lu=None;return False,z,None,None,it,err   # иначе SuperLU падает с ошибкой сегментации
+                    rmax=np.zeros(Am.shape[0]);np.maximum.at(rmax,Am.indices,abs(Am.data))
+                    if rmax.min()==0:self.msg='в якобиане нулевая строка';return False,z,None,None,it,err   # на такой матрице SuperLU портит память (сообщения DGEMV/DTRSV, иногда ошибка сегментации); шаг считается несошедшимся, как при 'Factor is exactly singular'
                     self.lu=splu(Am)
             except (ValueError,ArithmeticError,RuntimeError) as e:
                 self.msg=repr(e)[:80];return False,z,None,None,it,err
@@ -157,7 +159,7 @@ def timerun(job):
                 if ok:break
             z,b=zz,bb;st.lu=None
             if not ok:
-                reason='newton'+(': '+st.msg if st.msg else '');np.savez(OUT/f'fail_{key}.npz',y=y,yp=yp,M=M,old=old,t=t);break
+                reason='newton: '+(st.msg if st.msg else f'нет сходимости за 40 итераций и при дроблении шага, невязка {norm:.3g} допуска');np.savez(OUT/f'fail_{key}.npz',y=y,yp=yp,M=M,old=old,t=t);break
         if obs[5]>=1 or obs[1]>=149.99 or obs[10]>1e-8:reason='outside';break
         if obs[6]<-1e-6:reason='газ вниз';break
         if not t:st.lu=None
@@ -224,7 +226,7 @@ def check_summary():
 
 def job(tag,q,n=400,dt=20,hours=720,tol=1.,eres=ERES,k=30,J=1.,snap=3600,name=''):
     # eres < 0: вариант плёнки 'rat' с тем же по модулю параметром, в ключе помечается _rat (при |eres| = ERES) или _rat<значение>
-    key=f'{tag}_q{q:g}_{n}'+(f'_dt{dt}' if dt!=20 else '')+('_tol' if tol!=1 else '')+(('_rat' if eres==-ERES else f'_rat{-eres:g}') if eres<0 else (f'_e{eres:g}' if eres!=ERES else ''))+name
+    key=f'{tag}_q{q:g}_{n}'+(f'_dt{dt}' if dt!=20 else '')+('' if tol==1 else '_tol' if tol==.01 else f'_tol{tol:g}')+(('_rat' if eres==-ERES else f'_rat{-eres:g}') if eres<0 else (f'_e{eres:g}' if eres!=ERES else ''))+name
     return (key,k,n,tag,float(q),J,dt,hours,tol,snap,eres)
 
 
