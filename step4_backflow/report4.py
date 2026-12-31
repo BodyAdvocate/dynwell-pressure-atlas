@@ -33,7 +33,7 @@ def get(key):
     import shutil,tempfile
     tag,q,n,hrs=PART[key];tmp=Path(tempfile.gettempdir())/f'ck_{key}.npz';shutil.copy(D/f'ck_{key}.npz',tmp);c=np.load(tmp,allow_pickle=True)
     d=pd.DataFrame(c['data'],columns=B.COLS);x,a,o,e=C.steady(30,n,q,tag);a=S.with_pi(a,o,q,1.)
-    return d,dict(key=key,k=30,N=n,case=tag,q=q,J=1.,pres=float(a[-1]),pwf0=float(o[0]),dt=10 if key.endswith('_dt10') else 20,hours=hrs,tol=.01 if key.endswith('_tol') else 1.,snap=3600,eres=-B.ERES if key.endswith('_rat') else B.ERES,reason='считается',end=float(d.hour.iat[-1])),c['sh'],c['sx']
+    return d,dict(key=key,k=30,N=n,case=tag,q=q,J=1.,pres=float(a[-1]),pwf0=float(o[0]),dt=10 if key.endswith('_dt10') else 20,hours=hrs,tol=.01 if key.endswith('_tol') else .1 if key.endswith('_tol0.1') else 1.,snap=3600,eres=-B.ERES if key.endswith('_rat') else B.ERES,reason='считается',end=float(d.hour.iat[-1])),c['sh'],c['sx']
 def head(n=400,dt=20,hours=720):return f'S-ref (Shi и др., 2005), {cond("base")}, PI = 1 м³/(сут·атм), сетка {n} ячеек, шаг {dt} с, {hours:g} ч'
 
 
@@ -210,7 +210,7 @@ def variants44():
     rows=[];base={(j[3],j[4]):j for j in B.stopped_jobs()+[B.job('base',18)]}
     names=sorted({f.name[5:-4] for f in D.glob('prof_*.npz')}|{f.name[3:-4] for f in D.glob('ck_*.npz')})
     for key in names:
-        m=_re.fullmatch(r'([a-z0-9.]+)_q([0-9.]+)_(\d+)((?:_dt10|_tol|_rat)?)',key)
+        m=_re.fullmatch(r'([a-z0-9.]+)_q([0-9.]+)_(\d+)((?:_dt10|_tol0\.1|_tol|_rat)?)',key)
         if not m:continue
         tag,q,n,suf=m[1],float(m[2]),int(m[3]),m[4]
         if (tag,q) not in base or (n==400 and not suf) or (tag=='base' and q==18 and suf!='_rat'):continue
@@ -220,7 +220,7 @@ def variants44():
             try:shutil.copy(D/f'ck_{key}.npz',tmp);c=np.load(tmp,allow_pickle=True);d=pd.DataFrame(c['data'],columns=B.COLS)
             except Exception:continue
             done='считается';hrs=base[(tag,q)][7]
-        PART[key]=(tag,q,n,hrs);r=summ(key,key);r.update(variant={'':f'{n} ячеек','_dt10':'шаг 10 с','_tol':'допуск Ньютона ×0,01','_rat':'плёнка rat'}[suf],main=base[(tag,q)][0],reason=done);rows.append(r)
+        PART[key]=(tag,q,n,hrs);r=summ(key,key);r.update(variant={'':f'{n} ячеек','_dt10':'шаг 10 с','_tol':'допуск Ньютона ×0,01','_tol0.1':'допуск Ньютона ×0,1','_rat':'плёнка rat'}[suf],main=base[(tag,q)][0],reason=done);rows.append(r)
     return pd.DataFrame(rows)
 
 
@@ -267,7 +267,7 @@ def build():
     ptxt=('Расчёты на штуцерах 14 и 20 мм идут в несколько раз медленнее остальных (шаг часто дробится, см. выводы) и до полной длины не доведены: '+'; '.join(f'{SG.short(x.case)}, q₀ = {num(x.q0,0)}: {num(x.end,0)} ч из {num(x.hours,0)}' for _,x in part.iterrows())+'. Исход для них определён по сохранённому состоянию расчёта по тому же правилу (20 последних полных циклов).\n\n') if len(part) else ''
     def crow(x,ref=None):
         cyc=x.kind in ('cycle','unsettled')
-        def dev(a,b):return 'нет' if ref is None or not cyc or ref.kind!='cycle' else f'{100*(a-b)/b:+.1f}'.replace('.',',')
+        def dev(a,b):return 'нет' if ref is None or not cyc or ref.kind!='cycle' or not np.isfinite(a-b) else f'{100*(a-b)/b:+.1f}'.replace('.',',')
         return [SG.short(x.case),num(x.q0,0),'400 ячеек, шаг 20 с (основной)' if ref is None else x.variant,KIND[x.kind]+('' if x.reason=='horizon' else f' (не закончен: {num(x.end,0)} ч из {num(x.hours,0)})' if x.reason=='считается' else f' ({x.reason}, {num(x.end,1)} ч)'),
                 num(x.period,2) if cyc else 'нет',f'{num(x.p5,2)}…{num(x.p95,2)}' if cyc else num(x.pwf_end,2),num(x.p95-x.p5,2) if cyc else 'нет',dev(x.period,ref.period if ref is not None else 1),dev(x.p95-x.p5,(ref.p95-ref.p5) if ref is not None else 1),num(x.qin_mean,2) if cyc else num(x.qin_end,2),x['sub']]
     vrows=[]
@@ -338,7 +338,7 @@ def build():
 """
     if v4:text+=f"""## Проверки расчётов 4.4: сетка, шаг, допуск Ньютона, вариант плёнки
 
-Часть точек 4.4 по обе стороны границы «пульсации / фонтан прекратился» повторена на 800 ячейках, с шагом 10 с и с допуском Ньютона ×0,01. «Плёнка rat»: другой вид численной регуляризации стока жидкости вниз из почти сухой ячейки, j_l = s²/(s + e)·v_l вместо s·exp(−e/s)·v_l при том же e = 1e-3 (включается параметром, по умолчанию прежний вид; прежние расчёты воспроизводятся бит в бит). Первая строка каждой группы это основной расчёт (400 ячеек, шаг 20 с), остальные сравниваются с ней.
+Часть точек 4.4 по обе стороны границы «пульсации / фонтан прекратился» повторена на 800 ячейках, с шагом 10 с и с допуском Ньютона ×0,01 (для трёх расчётов, где такой допуск ниже погрешности округления, ещё и ×0,1; см. выводы). «Плёнка rat»: другой вид численной регуляризации стока жидкости вниз из почти сухой ячейки, j_l = s²/(s + e)·v_l вместо s·exp(−e/s)·v_l при том же e = 1e-3 (включается параметром, по умолчанию прежний вид; прежние расчёты воспроизводятся бит в бит). Первая строка каждой группы это основной расчёт (400 ячеек, шаг 20 с), остальные сравниваются с ней.
 
 {v4}
 """
