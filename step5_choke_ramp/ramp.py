@@ -3,7 +3,7 @@
 Запуск из корня репозитория:
     python step5_choke_ramp/ramp.py map --jobs 4      # 5.1: рабочие точки при постоянном Рпл в зависимости от диаметра штуцера, устойчивость по спектру
     python step5_choke_ramp/ramp.py check --jobs 2    # 5.2: при постоянном диаметре расчёт во времени совпадает с шагом 4
-    python step5_choke_ramp/ramp.py run --spec "..."  # 5.3: опыты с законом d(t), см. RUN.md
+    python step5_choke_ramp/ramp.py one --spec имя    # 5.3, 5.4: один опыт из exps.py с законом d(t); вся серия: queue5.py, см. RUN.md
 Код atlas.py, compare.py и шагов 2...4 не меняется, только импортируется. Скважина с произвольным диаметром штуцера
 заводится в словарь atlas.CASES в памяти процесса (файл atlas.py не трогается).
 """
