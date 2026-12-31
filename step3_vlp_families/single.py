@@ -33,7 +33,7 @@ from report import num,table,cond
 HERE=Path(__file__).resolve().parent;D=HERE/'data';FIG=HERE/'figures'
 NF=400;J=1.;HOURS=168
 NOFV={30:35}                             # S-ref -> S-noF: тот же Shi без скоростного перехода Fv
-KIND={'cycle':'установившиеся пульсации','unsettled':'колебания не установились','shift':'ушёл в другую рабочую точку','same':'вернулся в исходную точку','stop':'расчёт остановлен'}
+KIND={'dead':'фонтан прекратился','cycle':'установившиеся пульсации','unsettled':'колебания не установились','shift':'ушёл в другую рабочую точку','same':'вернулся в исходную точку','stop':'расчёт остановлен'}
 ZT={'any':'устойчиво при любом PI (проверено от 0,01 до 100)','some':'устойчиво только при PI в окне (подпись: окно в начале участка)','none':'неустойчиво при любом PI'}
 def name(k):return C.NAME[k]
 def short(t):return cond(t).split(', глубина')[0]
@@ -256,7 +256,26 @@ def fig_family(k,mode,Z,mins,NV):
     f.savefig(FIG/f'single_{k}_{mode}.png',dpi=140);plt.close(f)
 
 
+S4=HERE.parent/'step4_backflow'/'data'/'stopped.csv'      # исходы шага 4 (схема с обратным током жидкости) для расчётов, остановленных прежней схемой
+def backflow(U):
+    """Таблица неустойчивых точек, в которой расчёты, остановленные прежней схемой, заменены исходами шага 4 (если его сводка есть).
+    Исходный файл single_<k>_unstable.csv не меняется: по нему шаг 4 строит список расчётов."""
+    U=U.copy();U['redone']=False;U['old_reason']=U.reason;U['old_end']=U.end
+    if not S4.exists():return U
+    T4=pd.read_csv(S4)
+    for i,r in U.iterrows():
+        w=T4[(T4.case==r.case)&(T4.q0==r.q)]
+        if r.kind!='stop' or not len(w):continue
+        x=w.iloc[0]
+        for c in ('kind','p5','p95','pmin','pmax','pwf_end','qin_end','qout_end','period_spread','amp_spread','mean_spread','qout_p5','qout_p95','hours','end','reason'):U.at[i,c]=x[c]
+        U.at[i,'cyc_period']=x.period;U.at[i,'cyc_amp']=x.amp;U.at[i,'q_at_p5']=r.J*(r.pres-x.p5);U.at[i,'q_at_p95']=r.J*(r.pres-x.p95);U.at[i,'redone']=True
+    return U
+
+
 def draw_run(ax,r,col,ylo,yhi):
+    if r.kind=='dead':
+        ax.annotate('',(max(r.qin_end,0),r.pwf_end),(r.q,r.pwf0),arrowprops=dict(arrowstyle='->',color=col,lw=1.,ls=(0,(2,2))),zorder=5)
+        ax.plot([max(r.qin_end,0)],[r.pwf_end],'v',ms=7,color=col,zorder=6,clip_on=False);ax.plot([r.q],[r.pwf0],'o',ms=4.5,mfc='white',mec=col,mew=1.2,zorder=6);yhi.append(r.pwf_end);return
     if r.kind in ('cycle','unsettled'):
         ax.plot([r.q_at_p95,r.q_at_p5],[r.p95,r.p5],color=col,lw=4.2,alpha=.95 if r.kind=='cycle' else .45,solid_capstyle='butt',zorder=5)
         ax.plot([r.q],[r.pwf0],'o',ms=4.5,mfc='white',mec=col,mew=1.2,zorder=6);ylo.append(r.p5);yhi.append(r.p95)
@@ -298,16 +317,19 @@ def fig_range(k,Z,U):
         lo,hi=ax2.get_ylim();ax2.set_ylim(lo,hi+.42*(hi-lo));ax2.legend(fontsize=7.8,frameon=False,loc='upper left')
     else:
         ax.axis('off');ax2.axis('off')
-    h=[Line2D([],[],color='#555',lw=1.9,label='VLP: устойчиво при J = 1'),Line2D([],[],color='#555',lw=1.2,ls=(0,(4,2.2)),label='VLP: неустойчиво при J = 1'),
+    nd=int(U.redone.sum()) if 'redone' in U else 0;ns=int((U.kind=='stop').sum())
+    h=[Line2D([],[],color='#555',lw=1.9,label='VLP: устойчиво при PI = 1'),Line2D([],[],color='#555',lw=1.2,ls=(0,(4,2.2)),label='VLP: неустойчиво при PI = 1'),
        Line2D([],[],color='#555',lw=4.2,label='Рзаб от P5 до P95, пульсации установились'),Line2D([],[],color='#555',lw=4.2,alpha=.45,label='то же, колебания не установились'),
-       Line2D([],[],marker='o',mfc='white',mec='#555',ls='',ms=4.5,label='исходная точка, расчёт дошёл до конца'),
-       Line2D([],[],marker='s',color='#555',ls='-',lw=1.1,ms=5,label='ушёл в другую рабочую точку (стрелка: откуда и куда)'),
-       Line2D([],[],marker='x',color='#555',ls='-',lw=1.,ms=6.5,mew=1.6,label='расчёт остановлен; линия: Рзаб от наименьшего до наибольшего до остановки')]
+       Line2D([],[],marker='o',mfc='white',mec='#555',ls='',ms=4.5,label='исходная точка'),
+       Line2D([],[],marker='s',color='#555',ls='-',lw=1.1,ms=5,label='ушёл в другую рабочую точку (стрелка: откуда и куда)')]
+    if nd:h.append(Line2D([],[],marker='v',color='#555',ls=(0,(2,2)),lw=1.,ms=7,label='фонтан прекратился: Рзаб = Рпл, приток ноль'))
+    if ns:h.append(Line2D([],[],marker='x',color='#555',ls='-',lw=1.,ms=6.5,mew=1.6,label='расчёт остановлен; линия: Рзаб от наименьшего до наибольшего до остановки'))
     f.legend(handles=h,loc='lower center',ncol=4,fontsize=9,frameon=False)
-    f.suptitle(f'Что происходит на неустойчивом участке VLP: расчёт во времени из неустойчивых точек. Замыкание {name(k)}, J = 1 ст. м³/(сут·атм), Рпл = Рзаб₀ + q₀/J и дальше постоянно\n'
-               f'{R.base_text()}; в каждом семействе меняется один параметр. Сетка {NF} ячеек, шаг 20 с, до {HOURS} ч (не установившиеся повторены до {LONG} ч), возмущение Рпл 0,01 атм на 600 с.\n'
-               'Отрезки и стрелки идут вдоль IPR (наклон −1/J). Показана только левая часть кривых; шкалы на панелях разные',fontsize=9.6)
-    f.tight_layout(rect=(0,.06,1,.915));f.savefig(FIG/f'single_{k}_range.png',dpi=130);plt.close(f)
+    f.suptitle(f'Что происходит на неустойчивом участке VLP: расчёт во времени из неустойчивых точек. Замыкание {name(k)}, PI = 1 ст. м³/(сут·атм), Рпл = Рзаб₀ + q₀/PI и дальше постоянно\n'
+               f'{R.base_text()}; в каждом семействе меняется один параметр. Сетка {NF} ячеек, шаг 20 с, возмущение Рпл 0,01 атм на 600 с.\n'
+               +(f'{nd} расчётов, которые прежняя схема останавливала, пересчитаны схемой с обратным током жидкости (шаг 4). ' if nd else f'До {HOURS} ч (не установившиеся повторены до {LONG} ч). ')+
+               'Отрезки и стрелки идут вдоль IPR (наклон −1/PI). Показана только левая часть кривых; шкалы на панелях разные',fontsize=9.6)
+    f.tight_layout(rect=(0,.06,1,.905));f.savefig(FIG/f'single_{k}_range.png',dpi=130);plt.close(f)
 
 
 def fig_profiles(k,keys,Z,stem):
@@ -347,11 +369,11 @@ def build(k,nproc=4):
     fig_family(k,'zones',Z,mins,NV);fig_family(k,'J1',Z,mins,NV);fig_window(k,Z,mins)
     p=abc(k);kb=[f'base_q{q:g}_{NF}' for q in p.values() if (TD(k)/f'prof_base_q{q:g}_{NF}.npz').exists()];M=T[(T.N==NF)&(T.dt==20)&(T.tol==1)].sort_values('hours').groupby(['case','q'],as_index=False).last();U=M[M.sigma_lin>0].copy()
     qb={t:next((x['q'] for x in V.transitions(Z[t],'stable_J1') if not x['frm'] and x['to']),np.inf) for t in V.TAGS};U['zone2']=[r.q>qb[r.case] for r in U.itertuples()]
-    fig_range(k,Z,U);U.to_csv(D/f'single_{k}_unstable.csv',index=False)
+    U.to_csv(D/f'single_{k}_unstable.csv',index=False);U0=U;U=backflow(U0);U.to_csv(D/f'single_{k}_unstable_back.csv',index=False);nd=int(U.redone.sum());fig_range(k,Z,U)
     if kb:fig_profiles(k,kb,Z,f'single_{k}_profiles')
     ko=[]
-    for kind in ('cycle','unsettled','shift','stop'):
-        w=U[U.kind==kind]
+    for kind in ('cycle','unsettled','shift','stop'):      # профили берутся из расчётов шага 3 (прежняя схема)
+        w=U0[(U0.kind==kind)&~U.redone]
         if len(w):ko.append(w.sort_values('end',ascending=False).key.iat[0] if kind=='stop' else w.sort_values('cyc_amp',ascending=False,na_position='last').key.iat[0])
     if ko:fig_profiles(k,ko,Z,f'single_{k}_outcomes')
     import spread as P
@@ -361,8 +383,8 @@ def build(k,nproc=4):
         return [V.FAMILY[fam].split(',')[0],f'{R.level(fam,t):g}',f'{num(m[0],1)} / {num(m[1],1)}' if m else 'за сеткой',P.txt(r,'q_none'),P.txt(r,'q_J1'),r.extra_J1.replace('-',' … ') if r.extra_J1 else 'нет']
     cnt=U.groupby('kind').size();tot=len(U)
     def trow(r):
-        cyc=r.kind in ('cycle','unsettled')
-        return [short(r.case),num(r.q,0),num(r.pwf0,1),num(r.pres,1),num(r.sigma_lin,3),num(r.period_lin,0),f'{r.hours:g}',KIND[r.kind]+(f" ({R.RU.get(r.reason,r.reason)})" if r.kind=='stop' else ''),num(r.end,1),
+        cyc=r.kind in ('cycle','unsettled');part=r.redone and r.reason!='horizon'
+        return [short(r.case),num(r.q,0),num(r.pwf0,1),num(r.pres,1),num(r.sigma_lin,3),num(r.period_lin,0),(f'{R.RU.get(r.old_reason,r.old_reason)}, {num(r.old_end,1)} ч' if r.redone else 'дошёл до конца'),f'{r.hours:g}',KIND[r.kind]+(f" ({R.RU.get(r.reason,r.reason)})" if r.kind=='stop' else ' (расчёт не закончен)' if part else ''),num(r.end,1),
                 f'{num(r.p5,1)} … {num(r.p95,1)}' if cyc else (f'{num(r.pmin,1)} … {num(r.pmax,1)}*' if r.kind=='stop' else num(r.pwf_end,1)),num(r.p95-r.p5,2) if cyc else 'нет',
                 f'{num(r.qout_p5,1)} … {num(r.qout_p95,1)}' if cyc else f'{num(r.qin_end,1)} / {num(r.qout_end,1)}',num(r.cyc_period,0) if cyc else 'нет',
                 f'{num(100*r.period_spread,1)} / {num(100*r.amp_spread,1)} / {num(100*r.mean_spread,1)}' if cyc and np.isfinite(r.period_spread) else 'нет']
@@ -396,13 +418,15 @@ J здесь и далее коэффициент продуктивности (
 
 Из каждой кривой взяты узлы, где стационар при J = 1 неустойчив по спектру (до четырёх на главном участке, до четырёх во второй зоне). Пластовое давление подобрано так, чтобы IPR проходила через эту точку (Рпл = Рзаб₀ + q₀/J), и дальше постоянно. Возмущение Рпл 0,01 атм на первые 600 с, расчёт до {HOURS} ч, шаг 20 с, поправка Ньютона на каждом шаге. Всего {tot} расчётов.
 
+{f'Прежняя схема (жидкость через грань всегда берётся из нижней ячейки) останавливала {int((U0.kind=="stop").sum())} из них: вынос жидкости на устье падал ниже 1 % или требовался обратный ток. {nd} таких расчётов пересчитаны схемой шага 4 с обратным током жидкости (папка step4_backflow, там же описание схемы и её проверки); в таблице и на рисунке показан их новый исход, а в столбце «Прежняя схема» указано, где останавливался старый расчёт. Длина пересчитанных расчётов: время прежней остановки плюс 240 ч, но не меньше 360 ч.' if nd else ''}
+
 Исходы: {'; '.join(f'{KIND[x]}: {int(cnt.get(x,0))}' for x in KIND if cnt.get(x,0))}. Причины остановки: {'; '.join(f'{R.RU.get(a,a)}: {b}' for a,b in U[U.kind=='stop'].groupby('reason').size().items()) or 'нет'}.
 
-P5 … P95 посчитаны по 20 последним полным циклам. «Пульсации установились» значит, что эти 20 циклов совпадают по периоду, размаху и среднему в пределах 1 %; иначе «колебания не установились», и размах для такого расчёта предварительный. Для остановленных расчётов процентили не считаются: в таблице со звёздочкой дан весь диапазон Рзаб до остановки, и это не размах пульсаций. Обратный ток жидкости в модели не описан, поэтому после остановки сказать, что будет дальше, нельзя.
+P5 … P95 посчитаны по 20 последним полным циклам. «Пульсации установились» значит, что эти 20 циклов совпадают по периоду, размаху и среднему в пределах 1 %; иначе «колебания не установились», и размах для такого расчёта предварительный. {'«Фонтан прекратился»: расчёт дошёл до конца, Рзаб равно пластовому, приток и вынос жидкости ноль; это покой модели при принятых условиях на устье (жидкость из линии не возвращается), а не остановка счёта. ' if nd else ''}{'Для остановленных расчётов процентили не считаются: в таблице со звёздочкой дан весь диапазон Рзаб до остановки, и это не размах пульсаций.' if (U.kind=='stop').any() else ''}{' Расчёты с пометкой «расчёт не закончен» не доведены до полной длины; исход определён по уже посчитанной части по тому же правилу 20 циклов.' if nd and (U.redone&(U.reason!='horizon')).any() else ''}
 
 {{{{fig:single_{k}_range|Левая часть VLP и исход расчёта во времени из неустойчивых точек, {name(k)}, J = 1}}}}
 
-{table(['Набор','q₀','Рзаб₀, атм','Рпл, атм','σ спектр, 1/ч','Период спектр, мин','Длина расчёта, ч','Исход','Конец, ч','Рзаб: P5 … P95 (или конечное), атм','P95 − P5, атм','Вынос: P5 … P95 (или приток / вынос в конце), м³/сут','Период, мин','Разброс 20 циклов: период / размах / среднее, %'],[trow(r) for r in U.sort_values(['case','q'],key=lambda c:c.map({t:i for i,t in enumerate(V.TAGS)}) if c.name=='case' else c).itertuples()])}
+{table(['Набор','q₀','Рзаб₀, атм','Рпл, атм','σ спектр, 1/ч','Период спектр, мин','Прежняя схема (без обратного тока)','Длина расчёта, ч','Исход','Конец, ч','Рзаб: P5 … P95 (или конечное), атм','P95 − P5, атм','Вынос: P5 … P95 (или приток / вынос в конце), м³/сут','Период, мин','Разброс 20 циклов: период / размах / среднее, %'],[trow(r) for r in U.sort_values(['case','q'],key=lambda c:c.map({t:i for i,t in enumerate(V.TAGS)}) if c.name=='case' else c).itertuples()])}
 ## Профили по стволу: три точки базы
 
 A далеко справа от границы (q = {p.get('A',0):g}), B правее границы устойчивости при J = 1 (q = {p.get('B',0):g}), C левее (q = {p.get('C',0):g}). В модели нефть и вода идут без взаимного проскальзывания, поэтому доля воды в жидкости по стволу постоянна и отдельным профилем не показана.
@@ -411,12 +435,12 @@ A далеко справа от границы (q = {p.get('A',0):g}), B пра
 
 ## Проверка по сетке, шагу и допуску Ньютона
 
-Точки B и C базы и одна точка второй неустойчивой зоны повторены на 800 ячейках, с шагом 10 с и с допуском Ньютона ×0,01 (все на {HOURS} ч).
+Точки B и C базы и одна точка второй неустойчивой зоны повторены на 800 ячейках, с шагом 10 с и с допуском Ньютона ×0,01 (все на {HOURS} ч). Таблица относится к прежней схеме без обратного тока: в точке C она останавливается. Продолжение точки C схемой с обратным током и её проверки по сетке, шагу и допуску даны в отчёте шага 4.
 
 {table(['Набор','q₀','Сетка','Шаг, с','Допуск','σ спектр, 1/ч','Исход','Конец, ч','Рзаб: P5 … P95, атм','P95 − P5, атм','Период, мин','Наим. … наиб. Рзаб за расчёт, атм','Приток / вынос в конце, м³/сут'],[[short(r.case),num(r.q,0),r.N,r.dt,'×0,01' if r.tol<1 else 'база',num(r.sigma_lin,4),KIND[r.kind]+(f" ({R.RU.get(r.reason,r.reason)})" if r.kind=='stop' else ''),num(r.end,1),f'{num(r.p5,2)} … {num(r.p95,2)}' if r.kind in ('cycle','unsettled') else 'нет',num(r.p95-r.p5,2) if r.kind in ('cycle','unsettled') else 'нет',num(r.cyc_period,1) if r.kind in ('cycle','unsettled') else 'нет',f'{num(r.pmin,2)} … {num(r.pmax,2)}',f'{num(r.qin_end,2)} / {num(r.qout_end,2)}'] for r in chk.sort_values(['order','N','dt','tol'],ascending=[True,True,False,False]).itertuples()])}
 ## Профили по стволу: характерные исходы
 
-По одному расчёту на каждый вид исхода из таблицы выше (для пульсаций взят расчёт с наибольшим размахом, для остановленных самый длинный).
+По одному расчёту прежней схемы на каждый вид исхода (для пульсаций взят расчёт с наибольшим размахом{', для остановленных самый длинный' if (U.kind=='stop').any() else ''}).{' Профили для исходов с обратным током жидкости (пульсации левее границы, прекращение фонтана) показаны в отчёте шага 4.' if nd else ''}
 
 {{{{fig:single_{k}_outcomes|Характерные исходы на неустойчивом участке и профили по стволу, {name(k)}}}}}
 
