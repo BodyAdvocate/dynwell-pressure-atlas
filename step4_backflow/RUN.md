@@ -30,3 +30,13 @@
 
 Часть расчётов 4.4 (20 из 38) выполнена агентом «DynWell Расчётчик» в отдельной песочнице тем же кодом; один из них
 (water40_q7_400) пересчитан повторно и совпал бит в бит.
+
+Очередь, устойчивая к сбоям решателя (каждый расчёт отдельным процессом, после сбоя продолжает с ck_<ключ>.npz; журнал data/runq.log):
+
+    python step4_backflow/runq.py queue --jobs 4 --spec "choke14:22:400:20:1:exp:0;choke20:15:400:20:1:exp:0"
+    python step4_backflow/runq.py queue --jobs 4 --dump --spec "..."   # то же с сохранением матрицы перед падением (data/crash_<ключ>_<номер>.npz)
+
+Допуск в --spec это множитель к обычному допуску Ньютона: 0.01 даёт ключ с окончанием _tol, другое значение _tol<значение> (например _tol0.1).
+Папка diag: разбор отказов (tolfloor.py: предел точности при допуске x0,01; crashmat.py: матрица, на которой падает SuperLU;
+zerodiv.txt: откуда деление на ноль). Запуск из корня репозитория: python step4_backflow/diag/tolfloor.py;
+python step4_backflow/diag/crashmat.py step4_backflow/diag/crash_choke14_q22_400_1.npz stat (или lu).

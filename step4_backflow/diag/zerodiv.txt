@@ -1,0 +1,9 @@
+ZeroDivisionError('division by zero')
+исключений 25; исход newton: ZeroDivisionError('division by zero') на 44.0 ч; дроблений 220
+ячеек с ошибкой PVT: 400 из 400
+(0, np.float64(1.3136742336675515e+18), np.float64(19.998950827388125), "RuntimeWarning('invalid value encountered in scalar power')")
+(1, np.float64(1.31355663006624e+18), np.float64(3268885773716.043), "RuntimeWarning('invalid value encountered in scalar power')")
+(2, np.float64(1.3134396893911872e+18), np.float64(4170917575289.7007), "RuntimeWarning('invalid value encountered in scalar power')")
+(3, np.float64(1.3133233916991368e+18), np.float64(3465444531432.0273), "RuntimeWarning('invalid value encountered in scalar power')")
+(4, np.float64(1.3132077367151386e+18), np.float64(2820264600709.088), "RuntimeWarning('invalid value encountered in scalar power')")
+P min/max 2.126582259259809e+17 7.765413687265481e+20 z min/max 1.8462149884835037 4.049304481438493e+33
