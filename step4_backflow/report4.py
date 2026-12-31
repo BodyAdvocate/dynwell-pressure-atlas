@@ -25,14 +25,15 @@ COLOR=['#111111','#1f77b4','#d62728','#2ca02c','#9467bd','#ff7f0e','#7f7f7f']
 def num(x,nd=2):
     return 'нет' if x is None or (isinstance(x,float) and not np.isfinite(x)) else f'{x:.{nd}f}'.replace('.',',')
 def have(key):return (D/f'prof_{key}.npz').exists() or (key in PART and (D/f'ck_{key}.npz').exists())
-PART={'base_q18_800':('base',18.,800)}      # расчёты, которые можно показать по сохранённому состоянию, пока они не закончены
+PART={'base_q18_800':('base',18.,800,720.)}      # расчёты, которые можно показать по сохранённому состоянию, пока они не закончены: ключ -> скважина, q0, сетка, полная длина в часах
+PART.update({j[0]:(j[3],j[4],j[2],j[7]) for j in B.stopped_jobs() if j[3] in ('choke14','choke20')})     # штуцеры 14 и 20 мм: расчёты идут медленно (частое дробление шага)
 def get(key):
     """Готовый расчёт или, для ключей из PART, его сохранённое состояние (reason = 'считается')."""
     if (D/f'prof_{key}.npz').exists():return B.load(key)
     import shutil,tempfile
-    tag,q,n=PART[key];tmp=Path(tempfile.gettempdir())/f'ck_{key}.npz';shutil.copy(D/f'ck_{key}.npz',tmp);c=np.load(tmp,allow_pickle=True)
+    tag,q,n,hrs=PART[key];tmp=Path(tempfile.gettempdir())/f'ck_{key}.npz';shutil.copy(D/f'ck_{key}.npz',tmp);c=np.load(tmp,allow_pickle=True)
     d=pd.DataFrame(c['data'],columns=B.COLS);x,a,o,e=C.steady(30,n,q,tag);a=S.with_pi(a,o,q,1.)
-    return d,dict(key=key,k=30,N=n,case=tag,q=q,J=1.,pres=float(a[-1]),pwf0=float(o[0]),dt=20,hours=720,tol=1.,snap=3600,eres=B.ERES,reason='считается',end=float(d.hour.iat[-1])),c['sh'],c['sx']
+    return d,dict(key=key,k=30,N=n,case=tag,q=q,J=1.,pres=float(a[-1]),pwf0=float(o[0]),dt=10 if key.endswith('_dt10') else 20,hours=hrs,tol=.01 if key.endswith('_tol') else 1.,snap=3600,eres=-B.ERES if key.endswith('_rat') else B.ERES,reason='считается',end=float(d.hour.iat[-1])),c['sh'],c['sx']
 def head(n=400,dt=20,hours=720):return f'S-ref (Shi и др., 2005), {cond("base")}, PI = 1 м³/(сут·атм), сетка {n} ячеек, шаг {dt} с, {hours:g} ч'
 
 
@@ -61,7 +62,7 @@ def summ(key,label):
     r.update(kind=kind,p5=p5,p50=p50,p95=p95,pmin=float(w.pwf.min()),pmax=float(w.pwf.max()),
         period=c['period'] if c else nan,amp=c['amp'] if c else nan,period_spread=c['period_spread'] if c else nan,amp_spread=c['amp_spread'] if c else nan,mean_spread=c['mean_spread'] if c else nan,
         d_period=(c['period']-c2['period'])/c['period'] if c and c2 else nan,d_amp=(c['amp']-c2['amp'])/c['amp'] if c and c2 else nan,d_mean=(c['mean']-c2['mean'])/c['amp'] if c and c2 else nan,
-        cyc_from=float(w.hour.iat[0]),cyc_to=float(w.hour.iat[-1]),
+        cyc_from=float(w.hour.iat[0]),cyc_to=float(w.hour.iat[-1]),qout_p5=float(np.percentile(w.qout,5)),qout_p95=float(np.percentile(w.qout,95)),
         qin_mean=float(w.qin.iloc[:-1].mean()),qout_mean=float(w.qout.iloc[:-1].mean()),qin_min=float(w.qin.min()),qin_max=float(w.qin.max()),qout_max=float(w.qout.max()),qout_min=float(w.qout.min()),
         noflow=float((w.qout<.01*q0).mean()),back_share=float((w.nback>0).mean()),back_depth=float(H-zb.min()) if len(zb) else nan,nback_max=int(w.nback.max()),
         pwh_p5=float(np.percentile(w.pwh,5)),pwh_p95=float(np.percentile(w.pwh,95)),amax=float(d.amax.max()),jgmin=float(d.jgmin.min()),
@@ -78,7 +79,7 @@ def stopped_summary():
     """4.4: исходы новой схемы для расчётов листа S-ref, остановленных прежней схемой (плюс точка C)."""
     U=pd.read_csv(ROOT/'step3_vlp_families'/'data'/'single_30_unstable.csv');U=U[(U.kind=='stop')&(U.N==400)];rows=[]
     for j in B.stopped_jobs()+[B.job('base',18)]:
-        if not (D/f'prof_{j[0]}.npz').exists():continue
+        if not have(j[0]):continue
         r=summ(j[0],j[0]);o=U[(U.case==r['case'])&(U.q==r['q0'])].iloc[0];r.update(old_reason=o.reason,old_end=o.end,sigma_lin=o.sigma_lin);rows.append(r)
     T=pd.DataFrame(rows)
     if len(T):T.to_csv(D/'stopped.csv',index=False)
@@ -202,6 +203,27 @@ def fig_checks(T):
     fig.savefig(FIG/'back_checks.png',dpi=150);plt.close(fig)
 
 
+def variants44():
+    """Проверки точек 4.4: те же расчёты на 800 ячейках, с шагом 10 с, с допуском Ньютона x0,01 и с другим вариантом плёнки (rat).
+    Незаконченный расчёт показывается по сохранённому состоянию (ck) с пометкой."""
+    import re as _re,shutil,tempfile
+    rows=[];base={(j[3],j[4]):j for j in B.stopped_jobs()+[B.job('base',18)]}
+    names=sorted({f.name[5:-4] for f in D.glob('prof_*.npz')}|{f.name[3:-4] for f in D.glob('ck_*.npz')})
+    for key in names:
+        m=_re.fullmatch(r'([a-z0-9.]+)_q([0-9.]+)_(\d+)((?:_dt10|_tol|_rat)?)',key)
+        if not m:continue
+        tag,q,n,suf=m[1],float(m[2]),int(m[3]),m[4]
+        if (tag,q) not in base or (n==400 and not suf) or (tag=='base' and q==18 and suf!='_rat'):continue
+        if (D/f'prof_{key}.npz').exists():d,mm,_,_=B.load(key);done=mm['reason'];hrs=mm['hours']
+        else:
+            tmp=Path(tempfile.gettempdir())/f'v_{key}.npz'
+            try:shutil.copy(D/f'ck_{key}.npz',tmp);c=np.load(tmp,allow_pickle=True);d=pd.DataFrame(c['data'],columns=B.COLS)
+            except Exception:continue
+            done='считается';hrs=base[(tag,q)][7]
+        PART[key]=(tag,q,n,hrs);r=summ(key,key);r.update(variant={'':f'{n} ячеек','_dt10':'шаг 10 с','_tol':'допуск Ньютона ×0,01','_rat':'плёнка rat'}[suf],main=base[(tag,q)][0],reason=done);rows.append(r)
+    return pd.DataFrame(rows)
+
+
 def build():
     FIG.mkdir(exist_ok=True);T=summary();fig_series(T);P=fig_profiles();json.dump(P,open(D/'profiles.json','w'));fig_checks(T);T4=stopped_summary();U4=fig_range(T4)
     ck=pd.read_csv(D/'check.csv');r=T[T.key==MAIN].iloc[0];NM={'chk_base_q21_400':'база, q₀ = 21 (точка B, затухает)','chk_choke20_q120_400':'штуцер 20 мм, q₀ = 120 (пульсации)','chk_base_q18_400_cut':'база, q₀ = 18 (точка C, первые 120 ч)'}
@@ -228,8 +250,8 @@ def build():
     ORD=['base','gor50','gor75','water20','water40','tubing50.3','tubing76','tubing100.3','choke8','choke14','choke20'];T4=T4.assign(o=[ORD.index(c) for c in T4.case]).sort_values(['o','q0'])
     OLD={'outside':'обратный ток','вынос < 1 %':'вынос < 1 %','newton':'отказ Ньютона'}
     def srow(x):
-        cyc=x.kind in ('cycle','unsettled');why='' if x.reason=='horizon' else f': {x.reason.split(":")[0].replace("newton","отказ Ньютона")} на {num(x.end,1)} ч'
-        return [SG.short(x.case),num(x.q0,0),f'{OLD.get(x.old_reason,x.old_reason)}, {num(x.old_end,1)} ч',KIND[x.kind]+why,num(x.hours,0),num(x.period,1) if cyc else 'нет',
+        cyc=x.kind in ('cycle','unsettled');why='' if x.reason=='horizon' else ' (расчёт не закончен)' if x.reason=='считается' else f': {x.reason.split(":")[0].replace("newton","отказ Ньютона")} на {num(x.end,1)} ч'
+        return [SG.short(x.case),num(x.q0,0),f'{OLD.get(x.old_reason,x.old_reason)}, {num(x.old_end,1)} ч',KIND[x.kind]+why,num(x.hours,0) if x.reason!='считается' else f'{num(x.end,0)} из {num(x.hours,0)}',num(x.period,1) if cyc else 'нет',
                 f'{num(x.p5,1)}…{num(x.p95,1)}' if cyc else f'{num(x.pmin,1)}…{num(x.pmax,1)}' if x.kind=='stop' else num(x.pwf_end,1),num(x.pres,1),
                 num(x.qin_mean,1) if cyc else num(x.qin_end,1),num(x.noflow,2) if cyc else 'нет',num(x.back_depth,0),x['sub']]
     t4=table(['скважина','q₀, м³/сут','прежняя схема: остановка','новая схема: исход','длина расчёта, ч','период, мин','Рзаб, атм (пульсации: P5…P95; остановка: мин…макс; иначе в конце)','Рпл, атм','приток, м³/сут (пульсации: средний; иначе в конце)','доля времени без выноса','глубина обратного тока, м','дроблений шага'],[srow(x) for _,x in T4.iterrows()])
@@ -241,6 +263,20 @@ def build():
     f4=table(['скважина','фонтан прекратился при q₀, м³/сут','установившиеся пульсации при q₀','колебания не установились при q₀','ушёл в другую точку при q₀','расчёт остановлен при q₀','ещё не пересчитано'],
         [[SG.short(c),qs(c,['dead']),qs(c,['cycle']),qs(c,['unsettled']),qs(c,['shift','same']),qs(c,['stop']),left(c)] for c in ORD])
     cnt=T4.kind.value_counts();total=len(B.stopped_jobs())+1
+    part=T4[T4.reason=='считается'];V4=variants44()
+    ptxt=('Расчёты на штуцерах 14 и 20 мм идут в несколько раз медленнее остальных (шаг часто дробится, см. выводы) и до полной длины не доведены: '+'; '.join(f'{SG.short(x.case)}, q₀ = {num(x.q0,0)}: {num(x.end,0)} ч из {num(x.hours,0)}' for _,x in part.iterrows())+'. Исход для них определён по сохранённому состоянию расчёта по тому же правилу (20 последних полных циклов).\n\n') if len(part) else ''
+    def crow(x,ref=None):
+        cyc=x.kind in ('cycle','unsettled')
+        def dev(a,b):return 'нет' if ref is None or not cyc or ref.kind!='cycle' else f'{100*(a-b)/b:+.1f}'.replace('.',',')
+        return [SG.short(x.case),num(x.q0,0),'400 ячеек, шаг 20 с (основной)' if ref is None else x.variant,KIND[x.kind]+('' if x.reason=='horizon' else f' (не закончен: {num(x.end,0)} ч из {num(x.hours,0)})' if x.reason=='считается' else f' ({x.reason}, {num(x.end,1)} ч)'),
+                num(x.period,2) if cyc else 'нет',f'{num(x.p5,2)}…{num(x.p95,2)}' if cyc else num(x.pwf_end,2),num(x.p95-x.p5,2) if cyc else 'нет',dev(x.period,ref.period if ref is not None else 1),dev(x.p95-x.p5,(ref.p95-ref.p5) if ref is not None else 1),num(x.qin_mean,2) if cyc else num(x.qin_end,2),x['sub']]
+    vrows=[]
+    if len(V4):
+        for mk in [k for k in T4.key if k in set(V4.main)]+([MAIN] if MAIN in set(V4.main) and MAIN not in set(T4.key) else []):
+            ref=T4[T4.key==mk].iloc[0] if (T4.key==mk).any() else T[T.key==mk].iloc[0];vrows.append(crow(ref))
+            for _,x in V4[V4.main==mk].sort_values('key').iterrows():vrows.append(crow(x,ref))
+    v4=table(['скважина','q₀, м³/сут','вариант','исход','период, мин','Рзаб: P5…P95 (или в конце), атм','P95 − P5, атм','период против основного, %','размах против основного, %','приток, м³/сут (средний или в конце)','дроблений шага'],vrows) if vrows else ''
+    V4.to_csv(D/'variants44.csv',index=False)
     c4=table(['исход','расчётов'],[[KIND[k],int(v)] for k,v in cnt.items()]+[['ещё не пересчитано',total-len(T4)]])
     text=f"""# Шаг 4. Обратный ток жидкости
 
@@ -287,8 +323,9 @@ def build():
 """
     text+=f"""## 4.4. Расчёты листа S-ref, остановленные прежней схемой
 
-На листе S-ref (шаг 3) из 60 расчётов с неустойчивых точек при PI = 1 прежняя схема остановила 39. Они пересчитаны новой схемой на той же сетке (400 ячеек, шаг 20 с). Длина расчёта: время прежней остановки плюс 240 ч, но не меньше 360 ч. Проверок по сетке и шагу для этих точек, кроме точки C, нет.
+На листе S-ref (шаг 3) из 60 расчётов с неустойчивых точек при PI = 1 прежняя схема остановила 39. Они пересчитаны новой схемой на той же сетке (400 ячеек, шаг 20 с). Длина расчёта: время прежней остановки плюс 240 ч, но не меньше 360 ч.
 
+{ptxt}
 {{{{fig:back_range|Неустойчивый участок VLP по S-ref с учётом обратного тока жидкости: исходы расчётов}}}}
 
 {c4}
@@ -298,6 +335,12 @@ def build():
 **Все пересчитанные точки:**
 
 {t4}
+"""
+    if v4:text+=f"""## Проверки расчётов 4.4: сетка, шаг, допуск Ньютона, вариант плёнки
+
+Часть точек 4.4 по обе стороны границы «пульсации / фонтан прекратился» повторена на 800 ячейках, с шагом 10 с и с допуском Ньютона ×0,01. «Плёнка rat»: другой вид численной регуляризации стока жидкости вниз из почти сухой ячейки, j_l = s²/(s + e)·v_l вместо s·exp(−e/s)·v_l при том же e = 1e-3 (включается параметром, по умолчанию прежний вид; прежние расчёты воспроизводятся бит в бит). Первая строка каждой группы это основной расчёт (400 ячеек, шаг 20 с), остальные сравниваются с ней.
+
+{v4}
 """
     (HERE/'body.md').write_text(text,encoding='utf8')
     cf=HERE/'conclusions.md';text+=cf.read_text(encoding='utf8') if cf.exists() else ''
